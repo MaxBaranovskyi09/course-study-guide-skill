@@ -1,0 +1,27 @@
+// node check.js [topic…]   needs playwright; screenshots go to shots/
+const fs=require('fs'),path=require('path'),cp=require('child_process');let pw;try{pw=require('playwright')}catch{pw=require(cp.execSync('npm root -g').toString().trim()+'/playwright')}
+const C=JSON.parse(fs.readFileSync('course.json','utf8')),want=process.argv.slice(2).map(Number),nn=n=>String(n).padStart(2,'0');
+(async()=>{const chrome=['/usr/bin/google-chrome','/usr/bin/chromium'].find(f=>fs.existsSync(f)),b=await pw.chromium.launch({executablePath:chrome,args:['--no-sandbox']});let fail=0;fs.mkdirSync('shots',{recursive:true});
+for(const file of ['index.html','single.html'])for(const w of file==='index.html'?[360,1280]:[360])for(const t of C.topics.filter(t=>fs.existsSync('topics/t'+nn(t.n)+'.html')&&(!want.length||want.includes(t.n)))){
+  const p=await b.newPage({viewport:{width:w,height:800}}),err=[];p.on('console',m=>['error','warning'].includes(m.type())&&err.push(m.text().slice(0,160)));p.on('pageerror',e=>err.push(e.message));
+  await p.goto('file://'+path.resolve(file)+'#t'+t.n);await p.waitForTimeout(300);await p.screenshot({path:`shots/t${nn(t.n)}-${w}-${file[0]}.png`,fullPage:true});
+  const r=await p.evaluate(async([n,judge])=>{const A=document.querySelector('.art'),$=q=>[...A.querySelectorAll(q)],bad=[],id=s=>document.getElementById('t'+n+'-'+s),D=document.documentElement,over=()=>D.scrollWidth-D.clientWidth;
+    const H=D.scrollHeight;if(over()>0)bad.push('page scrolls sideways');$('summary,button,select').forEach(e=>{const h=e.getBoundingClientRect().height;if(h&&h<43.5)bad.push('tap target under 44 px: '+e.textContent.slice(0,25))});
+    const o=['rev',...(A.querySelector('.lab')?['lab']:[]),'oral','tasks'];o.forEach((s,i)=>{if(!id(s))bad.push('missing #t'+n+'-'+s);else if(i&&id(o[i-1])&&!(id(o[i-1]).compareDocumentPosition(id(s))&4))bad.push('wrong order: '+s)});
+    if($('.algo').length&&!$('.half').length)bad.push('no «finish it yourself» exercise (.half)');if($('.algo').length&&!$('.lab').length)bad.push('no lab');
+    $('.half').forEach(x=>{if(!x.querySelector('.q')||!x.querySelector('details .ans'))bad.push('half: no empty td.q cells or no answer')});
+    if(judge&&$('.algo').length){const h=$('.oj article a[href^="http"]').map(a=>a.href);if(h.length<4)bad.push('online judge problems: '+h.length+', need at least 4');for(const s of ['algotester.com/','leetcode.com/problems/'])if(!h.some(u=>u.includes(s))&&!A.querySelector('.oj .note'))bad.push('no problems from '+s+' and no .note explaining why');if(new Set(h).size<h.length)bad.push('duplicate judge problem')}
+    $('.oj article').forEach((x,i)=>{if(x.querySelectorAll('details').length<2)bad.push('oj '+(i+1)+': needs a hint and a solution idea')});
+    if($('.algo').length&&!$('.task[data-lvl="2"]').length)bad.push('no level 2 problem');
+    let lv=0;$('.task').forEach((x,i)=>{const l=+x.dataset.lvl;if(!l||l<lv)bad.push('problem level '+(i+1));lv=l;const d=[...x.querySelectorAll('details')].pop();if(!d||!d.querySelector('.ans'))bad.push('problem '+(i+1)+' has no answer')});
+    $('.oral').forEach((x,i)=>{if(x.querySelectorAll('details').length<2||!x.querySelector('a[href^="#t"]'))bad.push('question '+(i+1)+': needs a plan with a link and a full answer')});
+    const inS=$('h2[id^="t'+n+'-s"]');inS.forEach(h=>{let e=h.closest('details')||h,c=e.matches('details')&&e.querySelector('.check');while(!c&&(e=e.nextElementSibling)&&e.tagName!=='H2')c=e.matches('.check')||e.querySelector('.check');if(!c)bad.push(h.id+' has no .check')});
+    $('a[href^="#t'+n+'-"]').forEach(a=>{if(!document.getElementById(a.getAttribute('href').slice(1)))bad.push('broken link '+a.getAttribute('href'))});
+    for(const L of $('.lab')){const s=L.querySelector('select'),k=s?s.options.length:1;for(let j=0;j<k;j++){if(s){s.selectedIndex=j;s.dispatchEvent(new Event('change'))}for(let q,z=0;(q=L.querySelector('.pri'))&&!q.disabled&&z<200;z++)q.click()}}
+    $('details').forEach(d=>d.open=true);await new Promise(r=>setTimeout(r,200));if(over()>0)bad.push('page scrolls sideways when expanded');
+    $('.katex-error').forEach(e=>bad.push('LaTeX: '+e.title));const W=document.createTreeWalker(A,4);let x;while(x=W.nextNode())if(!x.parentNode.closest('.katex,script,svg,pre,code,option,.code')){if(/\\[(\[]/.test(x.data))bad.push('raw LaTeX: '+x.data.trim().slice(0,40));if(/[₀-₉⁰¹²³⁴-⁹ⁿ∀∃∈∫∑√≤≥∞]/.test(x.data))bad.push('unicode instead of LaTeX: '+x.data.trim().slice(0,40))}
+    return {bad,height:H,oral:$('.oral').length,task:$('.task').length,half:$('.half').length,check:$('.check').length,formulas:$('.katex').length}},[t.n,!!C.judge]);
+  for(const m of fs.readFileSync('topics/t'+nn(t.n)+'.html','utf8').matchAll(/href="#t(\d+)(-[\w-]+)?"/g)){const f='topics/t'+nn(m[1])+'.html';if(+m[1]===t.n)continue;if(!C.topics.some(x=>x.n===+m[1])||(m[2]&&!m[2].startsWith('-lab')&&fs.existsSync(f)&&!fs.readFileSync(f,'utf8').includes('id="t'+m[1]+m[2]+'"')))r.bad.push('broken link '+m[0])}
+  const q='quizlet/t'+nn(t.n)+'.txt',L=fs.existsSync(q)?fs.readFileSync(q,'utf8').trim().split('\n'):[];if(L.length!==r.oral)r.bad.push('cards '+L.length+', questions '+r.oral);L.forEach((s,i)=>{if(s.split('\t').length!==2||/\\[a-z(]|<\w/.test(s))r.bad.push('card '+(i+1))});
+  r.bad.push(...err);if(r.bad.length)fail++;await p.screenshot({path:`shots/t${nn(t.n)}-${w}-${file[0]}-x.png`,fullPage:true});console.log(file,w,'topic',t.n,r.bad.length?'FIX':'ok',JSON.stringify(r));await p.close()}
+await b.close();console.log(fail?'PROBLEMS FOUND':'ALL OK');process.exit(fail?1:0)})();
